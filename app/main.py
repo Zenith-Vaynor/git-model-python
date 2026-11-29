@@ -3,37 +3,15 @@ import os
 import zlib
 import hashlib
 
-from pathlib import Path
 
-
-def get_file_path(hash_file):
-    return f".git/objects/{hash_file[0:2]}/{hash_file[2:]}"
-
-
-def decode_blob(data):
-    return data.decode("utf-8").split("\0")[-1]
-
-
-def get_blob_data(compression):
-    decompressed_data = zlib.decompress(compression)
-    final_data = decode_blob(decompressed_data)
-    return final_data
-
-
-def set_blob_contents(file_path):
-    data = file_path.read_bytes()
-    return f"blob {len(data)}\0".encode() + data
-
-
-def get_sanitized_path(text_sha1):
-    write_path = Path(get_file_path(text_sha1)).resolve()
-    return write_path
+def read_binary_object(sha):
+    with open(f".git/objects/{sha[:2]}/{sha[2:]}", "rb") as f:
+        data = zlib.decompress(f.read())
+        header, content = data.split(b"\0", 1)
+        return content
 
 
 def main():
-    # You can use print statements as follows for debugging, they'll be visible when running tests.
-    print("Logs from your program will appear here!", file=sys.stderr)
-
     command = sys.argv[1]
     if command == "init":
         os.mkdir(".git")
@@ -43,22 +21,32 @@ def main():
             f.write("ref: refs/heads/main\n")
         print("Initialized git directory")
     elif command == "cat-file":
-        flag, hash_file = sys.argv[2], sys.argv[3]
-        with open(get_file_path(hash_file), "rb") as f:
-            compressed = f.read()
-            final_data = get_blob_data(compressed)
-            print(final_data, end="")
+        # We don't care about the options yet, but we need to extract them anyway
+        if sys.argv[2] == "-p":
+            hash = sys.argv[3]
+            content = read_binary_object(hash)
+            print(content.decode("utf-8"), end="")
     elif command == "hash-object":
-        flag, file_path = sys.argv[2], Path(sys.argv[3]).resolve()
-        data = set_blob_contents(file_path)
-        sha1_object = hashlib.sha1(data)
-        text_sha1 = sha1_object.hexdigest()
-        if flag == "-w":
-            blob_path = get_sanitized_path(text_sha1)
-            blob_path.parent.mkdir(parents=True, exist_ok=True)
-            blob_path.write_bytes(zlib.compress(data))
-        print(text_sha1)
-
+        if sys.argv[2] == "-w":
+            file = sys.argv[3]
+            with open(file, "rb") as f:
+                data = f.read()
+                header = f"blob {len(data)}\0".encode("utf-8")
+                store = header + data
+                sha = hashlib.sha1(store).hexdigest()
+                os.makedirs(f".git/objects/{sha[:2]}", exist_ok=True)
+                with open(f".git/objects/{sha[:2]}/{sha[2:]}", "wb") as f:
+                    f.write(zlib.compress(store))
+                print(sha)
+    elif command == "ls-tree":
+        param, hash = sys.argv[2], sys.argv[3]
+        if param == "--name-only":
+            binary_data = read_binary_object(hash)
+            while binary_data:
+                mode, binary_data = binary_data.split(b"\0", 1)
+                _, name = mode.split()
+                binary_data = binary_data[20:]
+                print(name.decode("utf-8"))
     else:
         raise RuntimeError(f"Unknown command #{command}")
 
