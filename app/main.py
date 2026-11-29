@@ -1,26 +1,38 @@
 import sys
 import os
 import zlib
+import hashlib
 
-def cat_file(args):
-    if len(args) != 2 or args[0] != "-p":
-        raise RuntimeError("Usage: cat-file -p <object>")
+from pathlib import Path
 
-    object_hash = args[1]
-    path = os.path.join(".git", "objects", object_hash[:2], object_hash[2:])
-    with open(path, "rb") as f:
-        data = zlib.decompress(f.read())
 
-    header, _, content = data.partition(b"\0")
-    obj_type, _, _size = header.partition(b" ")
-    if obj_type != b"blob":
-        raise RuntimeError(f"Unsupported object type: {obj_type!r}")
+def get_file_path(hash_file):
+    return f".git/objects/{hash_file[0:2]}/{hash_file[2:]}"
 
-    sys.stdout.buffer.write(content)
-    sys.stdout.buffer.flush()
+
+def decode_blob(data):
+    return data.decode("utf-8").split("\0")[-1]
+
+
+def get_blob_data(compression):
+    decompressed_data = zlib.decompress(compression)
+    final_data = decode_blob(decompressed_data)
+    return final_data
+
+
+def set_blob_contents(file_path):
+    data = file_path.read_bytes()
+    return f"blob {len(data)}\0".encode() + data
+
+
+def get_sanitized_path(text_sha1):
+    write_path = Path(get_file_path(text_sha1)).resolve()
+    return write_path
+
 
 def main():
-    print("Logs from the program will appear here!", file=sys.stderr)
+    # You can use print statements as follows for debugging, they'll be visible when running tests.
+    print("Logs from your program will appear here!", file=sys.stderr)
 
     command = sys.argv[1]
     if command == "init":
@@ -31,7 +43,22 @@ def main():
             f.write("ref: refs/heads/main\n")
         print("Initialized git directory")
     elif command == "cat-file":
-        cat_file(sys.argv[2:])
+        flag, hash_file = sys.argv[2], sys.argv[3]
+        with open(get_file_path(hash_file), "rb") as f:
+            compressed = f.read()
+            final_data = get_blob_data(compressed)
+            print(final_data, end="")
+    elif command == "hash-object":
+        flag, file_path = sys.argv[2], Path(sys.argv[3]).resolve()
+        data = set_blob_contents(file_path)
+        sha1_object = hashlib.sha1(data)
+        text_sha1 = sha1_object.hexdigest()
+        if flag == "-w":
+            blob_path = get_sanitized_path(text_sha1)
+            blob_path.parent.mkdir(parents=True, exist_ok=True)
+            blob_path.write_bytes(zlib.compress(data))
+        print(text_sha1)
+
     else:
         raise RuntimeError(f"Unknown command #{command}")
 
